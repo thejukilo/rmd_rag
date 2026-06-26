@@ -47,22 +47,30 @@ def load_cases(directory: str) -> List[Document]:
         for rec in records:
             cid = str(rec.get("id") or os.path.basename(path))
             title = rec.get("title") or rec.get("problem_summary") or "Support case"
-            text = "\n".join(
-                part for part in [
-                    "Problem: " + str(rec.get("problem", "")),
-                    "Symptoms: " + str(rec.get("symptoms", "")),
-                    "Error codes: " + str(rec.get("error_codes", "")),
-                    "Resolution: " + str(rec.get("resolution", "")),
-                    "Root cause: " + str(rec.get("root_cause", "")),
-                ] if part.split(": ", 1)[1].strip()
-            )
+            fields = [
+                ("Instrument", rec.get("instrument")),
+                ("Country", rec.get("country")),
+                ("Problem", rec.get("problem")),
+                ("Symptoms", rec.get("symptoms")),
+                ("Error codes", rec.get("error_codes")),
+                ("Resolution", rec.get("resolution")),
+                ("Root cause", rec.get("root_cause")),
+            ]
+            parts = ["{k}: {v}".format(k=k, v=str(v).strip())
+                     for k, v in fields if v and str(v).strip()]
+            # Chatter thread (Smarteeva cases): a list of discussion messages.
+            chatter = rec.get("chatter") or []
+            if isinstance(chatter, list) and chatter:
+                parts.append("Discussion (chatter):\n"
+                             + "\n".join("- " + str(m).strip() for m in chatter))
+            text = "\n".join(parts)
             src = Source(
                 id="case:" + cid,
                 type="case",
                 title=title,
-                uri=rec.get("uri", path),
-                meta={k: rec.get(k) for k in ("instrument", "product", "severity")
-                      if rec.get(k)},
+                uri=rec.get("uri") or path,
+                meta={k: rec.get(k) for k in ("instrument", "product", "country",
+                                              "severity") if rec.get(k)},
             )
             docs.append(Document(source=src, text=text))
     return docs

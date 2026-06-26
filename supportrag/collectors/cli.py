@@ -18,7 +18,7 @@ import sys
 
 import os
 
-from . import google_takeout, kb_crawler, roche_rdkm, salesforce_csv
+from . import google_takeout, kb_crawler, roche_rdkm, salesforce_csv, smarteeva_csv
 
 
 def _parse_headers(values):
@@ -45,12 +45,23 @@ def _cmd_kb(args):
 
 
 def _cmd_cases(args):
-    stats = salesforce_csv.run(
-        csv_path=args.csv,
-        out_dir=args.out,
-        instance_url=args.instance_url,
-    )
-    print("Cases:", stats)
+    # Auto-detect the report shape: a Smarteeva chatter-grain report (grouped by
+    # Support Ticket No) vs. a flat one-row-per-case Salesforce report.
+    header = ""
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            with open(args.csv, encoding=enc) as f:
+                header = "\n".join(f.readline() for _ in range(10))
+            break
+        except UnicodeDecodeError:
+            continue
+    if "Support Ticket No" in header or "Feed Post ID" in header:
+        stats = smarteeva_csv.run(csv_path=args.csv, out_dir=args.out)
+        print("Cases (smarteeva):", stats)
+    else:
+        stats = salesforce_csv.run(csv_path=args.csv, out_dir=args.out,
+                                   instance_url=args.instance_url)
+        print("Cases (salesforce):", stats)
 
 
 def _cmd_chat(args):
