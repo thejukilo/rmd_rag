@@ -16,7 +16,9 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import google_takeout, kb_crawler, salesforce_csv
+import os
+
+from . import google_takeout, kb_crawler, roche_rdkm, salesforce_csv
 
 
 def _parse_headers(values):
@@ -56,6 +58,23 @@ def _cmd_chat(args):
     print("Chat:", stats)
 
 
+def _cmd_rdkm(args):
+    token = args.token or os.environ.get("RDKM_TOKEN")
+    if not token:
+        raise SystemExit("No token. Pass --token or set RDKM_TOKEN "
+                         "(copy a fresh Bearer token from the browser's Network tab).")
+    results = roche_rdkm.collect(
+        token=token,
+        product_ids=args.product,
+        sections=args.section,
+        out_dir=args.out,
+        limit=args.limit,
+        download_videos=not args.no_videos,
+        lang=args.lang,
+    )
+    print("RDKM:", results)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="supportrag.collectors", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -81,6 +100,21 @@ def build_parser() -> argparse.ArgumentParser:
     ch = sub.add_parser("chat", help="Parse a Google Takeout Chat export")
     ch.add_argument("takeout", help="path to the Takeout folder (or 'Google Chat' dir)")
     ch.set_defaults(func=_cmd_chat)
+
+    rd = sub.add_parser("rdkm", help="Pull Roche RDKM articles via the JSON API")
+    rd.add_argument("--product", type=int, action="append", required=True,
+                    help="product id (repeatable), e.g. --product 11064")
+    rd.add_argument("--section", action="append", required=True,
+                    help="section (repeatable): components, backgrounds, procedures, "
+                         "content-groups, parts")
+    rd.add_argument("--limit", type=int, default=None,
+                    help="max articles per section (omit for all)")
+    rd.add_argument("--lang", default="en")
+    rd.add_argument("--no-videos", action="store_true",
+                    help="don't download videos (keep their URL only)")
+    rd.add_argument("--token", default=None,
+                    help="Bearer token (else read RDKM_TOKEN env var)")
+    rd.set_defaults(func=_cmd_rdkm)
 
     return p
 

@@ -157,9 +157,45 @@ python -m supportrag.collectors.cli chat ~/Downloads/Takeout
 #     membership of the engineer Q&A space
 ```
 
+### Roche RDKM (the main KB) — via its JSON API
+
+`rdkm.roche.com` is an auth-gated Angular SPA backed by a clean JSON API
+(`onekm-web-api-prd.azurewebsites.net`). The `rdkm` collector uses that API
+directly — enumerating each section by paging the `search` endpoint, fetching
+each article, converting its rich HTML to **structured markdown (tables, lists,
+headings)**, preserving internal cross-links (parts/procedures), and
+downloading all images (and videos) — far cleaner than scraping the SPA.
+
+```bash
+# 1) Grab a fresh Bearer token (it's short-lived, ~80 min):
+#    rdkm.roche.com (logged in) -> F12 -> Network -> click any article ->
+#    open the request to onekm-web-api-prd... -> copy the Authorization
+#    header's token (the part after "Bearer ").
+export RDKM_TOKEN='eyJ0eXAi...'        # PowerShell: $env:RDKM_TOKEN="eyJ..."
+
+# 2) Pull articles (per product + section). Start small to sanity-check:
+python -m supportrag.collectors.cli rdkm --product 11064 --section components --limit 5
+#    full pull: drop --limit; add more sections / products:
+python -m supportrag.collectors.cli rdkm \
+    --product 11064 --section components --section procedures --section backgrounds
+```
+
+Section support:
+
+| Section | Status |
+|---|---|
+| components, backgrounds, procedures, content-groups, parts | ✅ via `search` + per-section article API |
+| documents | ⏳ these are **PDF files** (not HTML) — file-download path, TODO |
+| error-codes, troubleshooting | ⏳ served by a **different API** — needs a separate capture |
+
+Token handling: passed via `RDKM_TOKEN` (or `--token`), **never written to disk
+or committed**. `--no-videos` skips (large) video downloads. Output lands in
+`data/raw/{kb,images}/`. Test the parser/converter offline (no token):
+`python scripts/test_roche.py`.
+
 Each collector writes a manifest under `data/raw/_manifests/` recording what it
-pulled. Tests for all three: `python scripts/test_collectors.py` and
-`python scripts/test_crawler.py`.
+pulled. Tests: `scripts/test_collectors.py`, `scripts/test_crawler.py`,
+`scripts/test_roche.py`.
 
 ## Data layout
 
