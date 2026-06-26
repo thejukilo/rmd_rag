@@ -42,7 +42,7 @@ SECTION_MAP = {
     "components":     {"type": "Component",    "path": "components",     "kind": "article"},
     "backgrounds":    {"type": "Background",   "path": "backgrounds",    "kind": "article"},
     "procedures":     {"type": "Procedure",    "path": "procedures",     "kind": "article"},
-    "content-groups": {"type": "ContentGroup", "path": "content-groups", "kind": "article"},
+    "content-groups": {"type": "ContentGroup", "path": "content-group", "kind": "article"},
     "parts":          {"type": "Part",         "path": "parts",          "kind": "article"},
     "documents":      {"type": "Document",     "path": "documents",      "kind": "document"},
 }
