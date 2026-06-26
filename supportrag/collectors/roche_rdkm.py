@@ -456,8 +456,11 @@ def _download_media(url: str, images_dir: str, timeout: int = 90) -> Optional[st
     return name
 
 
-def build_article_markdown(product_id: int, section: str, data: dict) -> str:
-    title = data.get("name") or "RDKM article"
+def build_article_markdown(product_id: int, section: str, data: dict,
+                           fallback_title: str = "") -> str:
+    # Some sections (e.g. content-groups) don't populate data.name; fall back to
+    # the title we already have from the search/enumeration step.
+    title = data.get("name") or fallback_title or "RDKM article"
     body, media = html_to_markdown(data.get("description") or "")
 
     # Prepend the gallery (main) image if present.
@@ -532,10 +535,11 @@ def collect_section(client: RDKMClient, product_id: int, section: str,
             print("    [fetch-fail] id=%s %s" % (it["id"], str(e)[:80]))
             continue
         data = res.get("data") or res
-        markdown, media = build_article_markdown(product_id, section, data)
+        markdown, media = build_article_markdown(
+            product_id, section, data, fallback_title=it.get("title", ""))
         markdown = _rewrite_media(markdown, media, images_dir,
                                   download_videos, delay)
-        slug = slugify(data.get("name") or str(it["id"]))
+        slug = slugify(data.get("name") or it.get("title") or str(it["id"]))
         fname = "{sec}-{id}-{slug}.md".format(sec=section, id=it["id"], slug=slug)
         write_text(os.path.join(kb_dir, fname), markdown)
         written += 1
