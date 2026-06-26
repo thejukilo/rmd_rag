@@ -1,0 +1,41 @@
+# ---- Sensitive: real collected data must NEVER be committed -----------------
+# Customer cases, KB exports, chat logs, and instrument images may contain
+# confidential / patient-adjacent information. Only data/samples/ (synthetic)
+# is tracked; data/raw/ holds real exports and is ignored except its structure.
+data/raw/**
+!data/raw/
+!data/raw/*/
+!data/raw/**/.gitkeep
+
+# Vector indexes (rebuildable from source data)
+data/.index/
+data/.index_test/
+data/**/.index*/
+
+# Secrets / local config
+.env
+*.key
+credentials.json
+token.json
+service_account*.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

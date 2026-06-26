@@ -1,0 +1,13 @@
+{
+  "id": "10244",
+  "title": "FLU-118 optical calibration drift on GeneSeq 480",
+  "instrument": "GeneSeq 480",
+  "product": "GeneSeq 480 Analyzer",
+  "severity": "medium",
+  "problem": "Fluorescence channel reports FLU-118 warning and results show high background in the FAM channel.",
+  "symptoms": "FLU-118 warning at run start. Elevated baseline in FAM channel. Negative controls show signal above threshold.",
+  "error_codes": "FLU-118",
+  "root_cause": "Optical calibration drift, typically caused by a dusty or fingerprinted optical window, or a calibration that is older than 90 days.",
+  "resolution": "1) Run the built-in Optical Self-Check from Maintenance > Diagnostics. 2) If it fails, clean the optical window with a lint-free wipe and isopropyl alcohol. 3) Re-run the Optical Calibration wizard with the supplied calibration plate. 4) If FLU-118 persists, the LED excitation module may be degraded - escalate to Level 2.",
+  "uri": "https://support.internal/cases/10244"
+}

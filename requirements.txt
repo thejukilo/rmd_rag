@@ -1,0 +1,12 @@
+# Core prototype runs with ZERO third-party packages in dev mode
+# (backend=dev, store=memory). The packages below are only needed for the
+# real, local, zero-egress path.
+
+# Local on-disk vector store (needed only when SUPPORTRAG_STORE=qdrant)
+qdrant-client>=1.7,<2
+
+# PDF ingestion (needed only if you drop PDFs into data/docs/)
+pypdf>=4.0
+
+# NOTE: the LLM + embedding models are served by Ollama, which is a separate
+# native install (https://ollama.com) -- not a pip package. See README.

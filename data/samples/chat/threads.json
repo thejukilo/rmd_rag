@@ -1,0 +1,22 @@
+[
+  {
+    "id": "thr-5567",
+    "title": "PCR-204 right after reagent load - anyone seen this?",
+    "uri": "https://chat.internal/room/field-eng/thr-5567",
+    "messages": [
+      {"author": "Maria (field eng, ES)", "text": "Customer site, GeneSeq 480 throws PCR-204 the moment they start a run after loading reagents. Power cycle didn't help."},
+      {"author": "Tomas (L2 support)", "text": "9 times out of 10 that's the cartridge latched only once. Have them pull it and reseat until they hear two clicks. The thermal contact sensor reads it as open otherwise."},
+      {"author": "Maria (field eng, ES)", "text": "That fixed it - they only heard one click the first time. Thanks!"},
+      {"author": "Tomas (L2 support)", "text": "If reseating ever doesn't fix it, check thermal fuse F3 on the heater board (part TB-480-F3) before swapping anything else."}
+    ]
+  },
+  {
+    "id": "thr-5601",
+    "title": "FAM channel high background",
+    "uri": "https://chat.internal/room/field-eng/thr-5601",
+    "messages": [
+      {"author": "Ken (field eng, JP)", "text": "Negative controls lighting up in FAM, FLU-118 warning. Calibration is from 4 months ago."},
+      {"author": "Priya (apps specialist)", "text": "Over 90 days old will drift. Clean the optical window and re-run the optical calibration wizard. Usually clears FLU-118."}
+    ]
+  }
+]

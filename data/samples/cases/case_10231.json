@@ -1,0 +1,13 @@
+{
+  "id": "10231",
+  "title": "PCR-204 thermal block error after reagent load",
+  "instrument": "GeneSeq 480",
+  "product": "GeneSeq 480 Analyzer",
+  "severity": "high",
+  "problem": "Instrument halts with error code PCR-204 immediately after the reagent cartridge is loaded and the run is started.",
+  "symptoms": "Run aborts within 30 seconds. Front display shows 'PCR-204 Thermal block not reaching target'. Cooling fan audibly stops.",
+  "error_codes": "PCR-204",
+  "root_cause": "PCR-204 is raised when the thermal block fails to reach the target ramp temperature within the timeout. In 80% of cases this is a seated-but-not-locked reagent cartridge interrupting the thermal contact sensor.",
+  "resolution": "1) Power-cycle the instrument. 2) Remove and reseat the reagent cartridge until the latch clicks twice. 3) Confirm the thermal block cover is fully closed. 4) If PCR-204 persists after reseating, the thermal fuse F3 on the heater board may be open - escalate to Level 2 for board replacement (part TB-480-F3).",
+  "uri": "https://support.internal/cases/10231"
+}

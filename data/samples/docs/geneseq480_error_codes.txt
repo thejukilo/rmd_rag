@@ -1,0 +1,19 @@
+GeneSeq 480 Analyzer - Error Code Quick Reference (excerpt)
+
+PCR-204  Thermal block not reaching target temperature.
+         Causes: cartridge not fully latched; thermal block cover open;
+         open thermal fuse F3 on heater board (part TB-480-F3).
+         Action: reseat cartridge (two clicks), close cover, power cycle.
+         Escalate to Level 2 if it persists.
+
+FLU-118  Optical calibration drift / high channel background.
+         Causes: dirty optical window; calibration older than 90 days;
+         degraded LED excitation module.
+         Action: run Optical Self-Check, clean window, re-run calibration wizard.
+
+DOOR-002 Reagent bay interlock open.
+         Action: close the reagent bay door until flush.
+
+FLD-330  Fluidics pressure out of range.
+         Causes: kinked waste line; clogged tip; empty wash buffer.
+         Action: inspect waste line, replace tips, refill wash buffer.
