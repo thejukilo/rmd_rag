@@ -1,0 +1,24 @@
+{
+  "messages": [
+    {
+      "creator": {"name": "Maria Gomez", "email": "maria@example.com", "user_type": "Human"},
+      "created_date": "Monday, June 2, 2026 at 9:14:01 AM UTC",
+      "text": "Customer site GeneSeq 480 throws PCR-204 right after loading reagents. Power cycle didn't help."
+    },
+    {
+      "creator": {"name": "Tomas Novak", "email": "tomas@example.com", "user_type": "Human"},
+      "created_date": "Monday, June 2, 2026 at 9:20:11 AM UTC",
+      "text": "Usually the cartridge is only latched once. Reseat until two clicks - the thermal contact sensor reads it as open otherwise."
+    },
+    {
+      "creator": {"name": "Maria Gomez", "email": "maria@example.com", "user_type": "Human"},
+      "created_date": "Monday, June 2, 2026 at 9:31:00 AM UTC",
+      "attached_files": [{"export_name": "photo.jpg"}]
+    },
+    {
+      "creator": {"name": "Maria Gomez", "email": "maria@example.com", "user_type": "Human"},
+      "created_date": "Monday, June 2, 2026 at 9:33:42 AM UTC",
+      "text": "Two clicks fixed it, thanks!"
+    }
+  ]
+}

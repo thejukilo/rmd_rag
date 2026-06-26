@@ -20,6 +20,8 @@ from ..models import Document, Source
 
 # Image references inside markdown:  ![alt](path/to/img.png)
 _MD_IMG_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
+# Provenance comment written by the KB crawler:  <!-- source-url: https://... -->
+_SOURCE_URL_RE = re.compile(r"<!--\s*source-url:\s*(\S+)\s*-->")
 
 
 def _read(path: str) -> str:
@@ -74,11 +76,15 @@ def load_kb(directory: str) -> List[Document]:
         m = re.search(r"^#\s+(.+)$", text, flags=re.MULTILINE)
         title = m.group(1).strip() if m else os.path.basename(path)
         images = _MD_IMG_RE.findall(text)
+        # Prefer the original web URL (written by the crawler) for citations,
+        # falling back to the local file path.
+        url_match = _SOURCE_URL_RE.search(text)
+        uri = url_match.group(1) if url_match else path
         src = Source(
             id="kb:" + os.path.splitext(os.path.basename(path))[0],
             type="kb",
             title=title,
-            uri=path,
+            uri=uri,
             images=images,
         )
         docs.append(Document(source=src, text=text))

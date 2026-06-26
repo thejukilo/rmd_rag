@@ -1,0 +1,8 @@
+"Cases by Product - June"
+"Filtered By: Product equals GeneSeq 480"
+
+Case Number,Subject,Description,Resolution,Priority,Product,Asset Name,Status,Error Code,Case ID
+00012345,PCR-204 on startup,"Instrument halts with PCR-204 right after reagent load.","Reseat cartridge until two clicks; check thermal fuse F3.",High,GeneSeq 480 Analyzer,GS480-SN-2231,Closed,PCR-204,5003000000D8cuIAAR
+00012346,FAM channel high background,"FLU-118 warning, negative controls show signal.","Clean optical window, re-run optical calibration wizard.",Medium,GeneSeq 480 Analyzer,GS480-SN-1180,Closed,FLU-118,5003000000D8cuJAAR
+Grand Totals,,,,,,,,,
+"Confidential Information - Do Not Distribute"

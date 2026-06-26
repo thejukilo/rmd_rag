@@ -127,6 +127,40 @@ scripts/
   smoke_test.py    zero-dependency end-to-end check
 ```
 
+## Collecting real data (no API access required)
+
+You don't have admin/API access to any source, so every collector works from
+what a non-admin can produce. All three are **standard-library only** and write
+into `data/raw/` (git-ignored). Run them, then ingest with
+`SUPPORTRAG_DATA_DIR=data/raw`.
+
+```bash
+# 1) Knowledge base — crawl the HTML site (articles + images)
+python -m supportrag.collectors.cli kb https://kb.example.com/help \
+    --allow "/article|/knowledge" --max-pages 500
+#   • respects robots.txt, rate-limits, stays on-domain
+#   • strips nav/header/footer/scripts, keeps article text + headings
+#   • downloads images, preserves the original URL for citations
+#   • login-protected KB?  add  --header "Cookie: <your session cookie>"
+
+# 2) Cases — export a Salesforce report as CSV, then:
+python -m supportrag.collectors.cli cases report.csv \
+    --instance-url https://yourorg.my.salesforce.com
+#   • robust to report preamble/footer/Grand-Totals rows
+#   • add the "Case ID" column to your report to get clickable case links
+#   • LIMITATION: report exports are text only — no case attachments
+
+# 3) Chat — export your Google Chat via https://takeout.google.com
+#    (select "Google Chat"), unzip it, then point at the folder:
+python -m supportrag.collectors.cli chat ~/Downloads/Takeout
+#   • you don't need to be a Workspace admin — Takeout exports your own
+#     membership of the engineer Q&A space
+```
+
+Each collector writes a manifest under `data/raw/_manifests/` recording what it
+pulled. Tests for all three: `python scripts/test_collectors.py` and
+`python scripts/test_crawler.py`.
+
 ## Data layout
 
 | Path | Tracked in git? | Contents |

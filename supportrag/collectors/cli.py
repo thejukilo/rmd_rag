@@ -1,0 +1,95 @@
+"""Collector CLI -- pull raw sources into data/raw/ (the ingestion contract).
+
+    # Crawl an HTML knowledge base (articles + images)
+    python -m supportrag.collectors.cli kb https://kb.example.com/help \\
+        --allow "/article|/knowledge" --max-pages 500 --out data/raw
+
+    # Parse a Salesforce report export (CSV)
+    python -m supportrag.collectors.cli cases path/to/report.csv \\
+        --instance-url https://example.my.salesforce.com --out data/raw
+
+    # Parse a Google Takeout 'Google Chat' export
+    python -m supportrag.collectors.cli chat path/to/Takeout --out data/raw
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+
+from . import google_takeout, kb_crawler, salesforce_csv
+
+
+def _parse_headers(values):
+    headers = {}
+    for item in values or []:
+        if ":" in item:
+            k, v = item.split(":", 1)
+            headers[k.strip()] = v.strip()
+    return headers
+
+
+def _cmd_kb(args):
+    stats = kb_crawler.run(
+        seeds=args.seeds,
+        out_dir=args.out,
+        allow=args.allow,
+        deny=args.deny,
+        max_pages=args.max_pages,
+        delay=args.delay,
+        headers=_parse_headers(args.header),
+        download_images=not args.no_images,
+    )
+    print("KB crawl:", stats)
+
+
+def _cmd_cases(args):
+    stats = salesforce_csv.run(
+        csv_path=args.csv,
+        out_dir=args.out,
+        instance_url=args.instance_url,
+    )
+    print("Cases:", stats)
+
+
+def _cmd_chat(args):
+    stats = google_takeout.run(takeout_root=args.takeout, out_dir=args.out)
+    print("Chat:", stats)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="supportrag.collectors", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--out", default="data/raw", help="output root (default data/raw)")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    k = sub.add_parser("kb", help="Crawl an HTML knowledge base")
+    k.add_argument("seeds", nargs="+", help="one or more seed URLs")
+    k.add_argument("--allow", default=None, help="regex; only crawl/keep matching URLs")
+    k.add_argument("--deny", default=None, help="regex; never crawl matching URLs")
+    k.add_argument("--max-pages", type=int, default=300)
+    k.add_argument("--delay", type=float, default=0.5, help="seconds between requests")
+    k.add_argument("--header", action="append", help="extra header 'Name: value' (repeatable; e.g. Cookie)")
+    k.add_argument("--no-images", action="store_true", help="skip image downloads")
+    k.set_defaults(func=_cmd_kb)
+
+    c = sub.add_parser("cases", help="Parse a Salesforce report CSV")
+    c.add_argument("csv", help="path to the exported report CSV")
+    c.add_argument("--instance-url", default=None,
+                   help="e.g. https://yourorg.my.salesforce.com (for case links)")
+    c.set_defaults(func=_cmd_cases)
+
+    ch = sub.add_parser("chat", help="Parse a Google Takeout Chat export")
+    ch.add_argument("takeout", help="path to the Takeout folder (or 'Google Chat' dir)")
+    ch.set_defaults(func=_cmd_chat)
+
+    return p
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    args.func(args)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
