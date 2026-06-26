@@ -45,7 +45,16 @@ class Pipeline:
         )
         if not chunks:
             return 0
-        vectors = self.embeddings.embed_texts([c.text for c in chunks])
+        # Embed in batches so large corpora don't hit one huge request/timeout;
+        # write to the store once at the end (one index flush).
+        texts = [c.text for c in chunks]
+        batch = self.cfg.embed_batch
+        vectors = []
+        for i in range(0, len(texts), batch):
+            vectors.extend(self.embeddings.embed_texts(texts[i:i + batch]))
+            print("  embedded %d/%d chunks" % (min(i + batch, len(texts)),
+                                               len(texts)), end="\r")
+        print()
         self.store.upsert(chunks, vectors)
         return len(chunks)
 

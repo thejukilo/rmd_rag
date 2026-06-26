@@ -33,6 +33,7 @@ class Config:
     data_dir: str = _env("SUPPORTRAG_DATA_DIR", os.path.join("data", "samples"))
     index_path: str = _env("SUPPORTRAG_INDEX_PATH", os.path.join("data", ".index"))
 
+    embed_batch: int = int(_env("SUPPORTRAG_EMBED_BATCH", "64"))
     top_k: int = int(_env("SUPPORTRAG_TOP_K", "5"))
     chunk_size: int = int(_env("SUPPORTRAG_CHUNK_SIZE", "900"))
     chunk_overlap: int = int(_env("SUPPORTRAG_CHUNK_OVERLAP", "150"))
