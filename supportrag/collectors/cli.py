@@ -71,6 +71,8 @@ def _cmd_rdkm(args):
         limit=args.limit,
         download_videos=not args.no_videos,
         lang=args.lang,
+        skip_existing=not args.refresh,
+        delay=args.delay,
     )
     print("RDKM:", results)
 
@@ -112,6 +114,10 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("--lang", default="en")
     rd.add_argument("--no-videos", action="store_true",
                     help="don't download videos (keep their URL only)")
+    rd.add_argument("--refresh", action="store_true",
+                    help="re-fetch articles even if already collected (default: skip existing)")
+    rd.add_argument("--delay", type=float, default=0.3,
+                    help="seconds between requests (default 0.3)")
     rd.add_argument("--token", default=None,
                     help="Bearer token (else read RDKM_TOKEN env var)")
     rd.set_defaults(func=_cmd_rdkm)

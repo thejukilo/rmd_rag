@@ -18,6 +18,7 @@ troubleshooting, procedures, backgrounds, error-codes.
 """
 from __future__ import annotations
 
+import glob
 import json
 import os
 import re
@@ -361,6 +362,11 @@ def write_inventory(cards: List[Dict[str, str]], out_dir: str) -> Optional[str]:
 # =========================================================================== #
 # API client + collector orchestration
 # =========================================================================== #
+class RDKMAuthError(Exception):
+    """Raised on HTTP 401 — the Bearer token is missing/expired. Refresh it and
+    re-run; already-collected articles are skipped, so the run resumes."""
+
+
 class RDKMClient:
     """Minimal stdlib client for the RDKM JSON API (bearer-auth)."""
 
@@ -380,8 +386,13 @@ class RDKMClient:
     def _request(self, url: str, data: Optional[bytes] = None) -> dict:
         req = urllib.request.Request(url, data=data, headers=self._headers(),
                                      method="POST" if data else "GET")
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                raise RDKMAuthError("HTTP 401 (token expired/invalid)")
+            raise
 
     def search(self, product_id: int, type_: str, skip: int, take: int) -> dict:
         body = json.dumps({
@@ -486,9 +497,15 @@ def _rewrite_media(markdown: str, media: List[Dict], images_dir: str,
     return markdown
 
 
+def _already_collected(kb_dir: str, section: str, article_id) -> bool:
+    pattern = os.path.join(kb_dir, "{sec}-{id}-*.md".format(sec=section, id=article_id))
+    return bool(glob.glob(pattern))
+
+
 def collect_section(client: RDKMClient, product_id: int, section: str,
                     out_dir: str, limit: Optional[int] = None,
-                    delay: float = 0.3, download_videos: bool = True) -> Dict:
+                    delay: float = 0.3, download_videos: bool = True,
+                    skip_existing: bool = True) -> Dict:
     if section not in SECTION_MAP:
         raise ValueError("unknown section: " + section)
     spec = SECTION_MAP[section]
@@ -502,12 +519,16 @@ def collect_section(client: RDKMClient, product_id: int, section: str,
     kb_dir = os.path.join(out_dir, "kb")
 
     items = enumerate_section(client, product_id, section, limit=limit)
-    print("  %s: enumerated %d item(s)" % (section, len(items)))
-    written, media_total = 0, 0
-    for it in items:
+    total = len(items)
+    print("  %s: enumerated %d item(s)" % (section, total))
+    written, skipped, media_total = 0, 0, 0
+    for i, it in enumerate(items, 1):
+        if skip_existing and _already_collected(kb_dir, section, it["id"]):
+            skipped += 1
+            continue
         try:
             res = client.get_article(spec["path"], it["id"])
-        except (urllib.error.URLError, urllib.error.HTTPError, OSError) as e:
+        except (urllib.error.URLError, OSError) as e:
             print("    [fetch-fail] id=%s %s" % (it["id"], str(e)[:80]))
             continue
         data = res.get("data") or res
@@ -519,23 +540,34 @@ def collect_section(client: RDKMClient, product_id: int, section: str,
         write_text(os.path.join(kb_dir, fname), markdown)
         written += 1
         media_total += len(media)
+        if written % 10 == 0 or i == total:
+            print("    %s: %d/%d done (%d new, %d skipped, %d media)"
+                  % (section, i, total, written, skipped, media_total))
         time.sleep(delay)
 
-    stats = {"product_id": product_id, "section": section,
-             "written": written, "media": media_total}
-    write_manifest(out_dir, "rdkm_{sec}".format(sec=section), stats)
+    stats = {"product_id": product_id, "section": section, "total": total,
+             "written": written, "skipped_existing": skipped, "media": media_total}
+    write_manifest(out_dir, "rdkm_{pid}_{sec}".format(pid=product_id, sec=section), stats)
     return stats
 
 
 def collect(token: str, product_ids: List[int], sections: List[str],
             out_dir: str, limit: Optional[int] = None,
-            download_videos: bool = True, lang: str = "en") -> List[Dict]:
+            download_videos: bool = True, lang: str = "en",
+            skip_existing: bool = True, delay: float = 0.3) -> List[Dict]:
     client = RDKMClient(token, lang=lang)
     results = []
     for pid in product_ids:
         for section in sections:
             print("product %s / %s ..." % (pid, section))
-            results.append(collect_section(client, pid, section, out_dir,
-                                            limit=limit,
-                                            download_videos=download_videos))
+            try:
+                results.append(collect_section(
+                    client, pid, section, out_dir, limit=limit, delay=delay,
+                    download_videos=download_videos, skip_existing=skip_existing))
+            except RDKMAuthError:
+                print("\n*** TOKEN EXPIRED (HTTP 401). Stopping. ***\n"
+                      "Grab a fresh Bearer token and re-run the SAME command — "
+                      "already-collected articles are skipped, so it resumes "
+                      "where it left off.")
+                return results
     return results
