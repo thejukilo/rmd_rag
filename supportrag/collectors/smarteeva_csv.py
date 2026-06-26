@@ -23,6 +23,7 @@ from .base import ensure_dirs, write_case, write_manifest
 
 DEFAULT_COLS = {
     "id": "Support Ticket No",
+    "record_id": "Support Ticket ID",   # Salesforce Inquiry__c record id
     "instrument": "Line",
     "problem": "Problem Description",
     "resolution": "Case Summary",
@@ -31,6 +32,9 @@ DEFAULT_COLS = {
     "body": "Body",
     "comment_body": "Comment Body",
 }
+
+# Base URL for building a clickable case link from the record id.
+CASE_URL_BASE = "https://rdxsmarteeva.my.salesforce.com/"
 
 _TAG = re.compile(r"<[^>]+>")
 _ENTITIES = {"&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">",
@@ -88,13 +92,14 @@ def run(csv_path: str, out_dir: str,
             continue
         c = cases.get(tid)
         if c is None:
-            c = {"id": tid, "instrument": cell(r, "instrument"),
+            c = {"id": tid, "record_id": cell(r, "record_id"),
+                 "instrument": cell(r, "instrument"),
                  "country": cell(r, "country"), "problem": cell(r, "problem"),
                  "resolution": cell(r, "resolution"),
                  "chatter": [], "_seen": set()}
             cases[tid] = c
         # case-level fields can be blank on some rows; backfill if missing
-        for fld in ("instrument", "country", "problem", "resolution"):
+        for fld in ("record_id", "instrument", "country", "problem", "resolution"):
             if not c[fld]:
                 c[fld] = cell(r, fld)
         for fld in ("body", "comment_body"):
@@ -108,13 +113,15 @@ def run(csv_path: str, out_dir: str,
     for tid, c in cases.items():
         c.pop("_seen", None)
         title = (c["resolution"] or c["problem"] or tid)[:120].strip()
+        rec_id = c.get("record_id", "")
         write_case(out_dir, {
             "id": tid, "title": title or tid,
+            "record_id": rec_id,
             "instrument": c["instrument"], "product": c["instrument"],
             "country": c["country"],
             "problem": c["problem"], "resolution": c["resolution"],
             "chatter": c["chatter"],
-            "uri": "",  # Salesforce record id not in this report
+            "uri": (CASE_URL_BASE + rec_id) if rec_id else "",
         })
         written += 1
 
