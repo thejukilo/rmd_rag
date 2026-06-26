@@ -408,6 +408,96 @@ class RDKMClient:
             base=API_BASE, path=path, id=article_id, lang=self.lang)
         return self._request(url)
 
+    def get_path(self, path: str) -> dict:
+        """GET an arbitrary API path (e.g. a document's `url` field)."""
+        url = API_BASE + (path if path.startswith("/") else "/" + path)
+        return self._request(url)
+
+
+def _download_bytes(url: str, timeout: int = 180) -> Optional[bytes]:
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "supportrag/0.1"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except (urllib.error.URLError, urllib.error.HTTPError, OSError) as e:
+        print("    [download-fail]", str(e)[:80])
+        return None
+
+
+def collect_documents(client: RDKMClient, product_id: int, out_dir: str,
+                      limit: Optional[int] = None, delay: float = 0.3,
+                      skip_existing: bool = True) -> Dict:
+    """Download a product's document PDFs.
+
+    Documents are files, not HTML: search -> item with `url` -> GET that
+    (-> JSON with a blob URL) -> download the blob. Saved to data/raw/docs/,
+    with a sidecar .meta.json carrying title/type/source for citation.
+    """
+    ensure_dirs(out_dir)
+    docs_dir = os.path.join(out_dir, "docs")
+    os.makedirs(docs_dir, exist_ok=True)
+    spec = SECTION_MAP["documents"]
+
+    written = skipped = failed = 0
+    skip, page = 0, 50
+    while True:
+        res = client.search(product_id, spec["type"], skip, page)
+        batch = res.get("items", [])
+        if not batch:
+            break
+        total = res.get("count", {}).get("documents", 0)
+        for it in batch:
+            ext_id = (it.get("externalId") or "").strip()
+            key = ext_id[:12] or str(skip + written)
+            if skip_existing and glob.glob(os.path.join(docs_dir, "doc-%s-*" % key)):
+                skipped += 1
+                continue
+            item_url = it.get("url")
+            if not item_url:
+                failed += 1
+                continue
+            ext = (it.get("extension") or "pdf").lstrip(".")
+            title = it.get("title") or ext_id or "document"
+            fname = "doc-{key}-{slug}.{ext}".format(
+                key=key, slug=slugify(title), ext=ext)
+            try:
+                meta = client.get_path(item_url)            # -> {"url": blob}
+            except RDKMAuthError:
+                raise
+            except (urllib.error.URLError, OSError) as e:
+                print("    [doc-meta-fail]", str(e)[:70]); failed += 1; continue
+            blob = (meta or {}).get("url")
+            data = _download_bytes(blob) if blob else None
+            if not data:
+                failed += 1
+                continue
+            with open(os.path.join(docs_dir, fname), "wb") as f:
+                f.write(data)
+            # sidecar metadata for provenance / citation
+            from .base import write_json
+            write_json(os.path.join(docs_dir, fname + ".meta.json"), {
+                "title": title, "document_type": it.get("documentType"),
+                "external_id": ext_id, "extension": ext,
+                "languages": it.get("documentLanguages"),
+                "source_url": "{s}/explore/products/{p}/documents/{e}/overview".format(
+                    s=SITE_BASE, p=product_id, e=ext_id),
+            })
+            written += 1
+            if written % 10 == 0:
+                print("    documents: %d written, %d skipped, %d failed (of ~%d)"
+                      % (written, skipped, failed, total))
+            time.sleep(delay)
+            if limit and written >= limit:
+                break
+        if (limit and written >= limit) or skip + len(batch) >= total or len(batch) < page:
+            break
+        skip += len(batch)
+
+    stats = {"product_id": product_id, "section": "documents", "total": total,
+             "written": written, "skipped_existing": skipped, "failed": failed}
+    write_manifest(out_dir, "rdkm_{p}_documents".format(p=product_id), stats)
+    return stats
+
 
 def enumerate_section(client: RDKMClient, product_id: int, section: str,
                       limit: Optional[int] = None, page: int = 50,
@@ -565,9 +655,14 @@ def collect(token: str, product_ids: List[int], sections: List[str],
         for section in sections:
             print("product %s / %s ..." % (pid, section))
             try:
-                results.append(collect_section(
-                    client, pid, section, out_dir, limit=limit, delay=delay,
-                    download_videos=download_videos, skip_existing=skip_existing))
+                if section == "documents":
+                    results.append(collect_documents(
+                        client, pid, out_dir, limit=limit, delay=delay,
+                        skip_existing=skip_existing))
+                else:
+                    results.append(collect_section(
+                        client, pid, section, out_dir, limit=limit, delay=delay,
+                        download_videos=download_videos, skip_existing=skip_existing))
             except RDKMAuthError:
                 print("\n*** TOKEN EXPIRED (HTTP 401). Stopping. ***\n"
                       "Grab a fresh Bearer token and re-run the SAME command — "
