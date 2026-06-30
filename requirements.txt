@@ -1,12 +1,20 @@
-# Core prototype runs with ZERO third-party packages in dev mode
-# (backend=dev, store=memory). The packages below are only needed for the
-# real, local, zero-egress path.
+# Python dependencies for the local, zero-egress support assistant.
+#   pip install -r requirements.txt
+#
+# The LLM + embedding models are served by OLLAMA, a separate native install
+# (https://ollama.com) -- NOT a pip package. After installing Ollama:
+#   ollama pull bge-m3
+#   ollama pull qwen2.5vl:7b
+#
+# Dev/test mode (SUPPORTRAG_BACKEND=dev, SUPPORTRAG_STORE=memory) needs none of
+# the below; the real local path does.
 
-# Local on-disk vector store (needed only when SUPPORTRAG_STORE=qdrant)
-qdrant-client>=1.7,<2
+# --- Serving (query / answer / web UI) --------------------------------------
+flask>=3.0            # local web UI (supportrag.web)
+faiss-cpu>=1.7        # fast in-process vector store (SUPPORTRAG_STORE=faiss)
+numpy>=1.24           # vector handling for FAISS
+Pillow>=10.0          # image downscaling + thumbnails
 
-# PDF ingestion (needed only if you drop PDFs into data/docs/)
-pypdf>=4.0
-
-# NOTE: the LLM + embedding models are served by Ollama, which is a separate
-# native install (https://ollama.com) -- not a pip package. See README.
+# --- Ingestion / index building ---------------------------------------------
+qdrant-client>=1.10,<2  # write store for ingest; source for migrate_to_faiss
+pypdf>=4.0              # PDF text extraction (service docs)

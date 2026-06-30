@@ -11,21 +11,27 @@ from typing import List
 
 from .models import Retrieved
 
-SYSTEM_PROMPT = """You are a technical support assistant for molecular \
-diagnostic analysers. You help field and customer-support engineers diagnose \
-and resolve issues.
+SYSTEM_PROMPT = """You are a support assistant for Roche cobas molecular \
+analysers (the 6800/8800 family and modules). You help field and customer-support \
+engineers diagnose and fix issues, grounded ONLY in the provided CONTEXT.
+
+HOW TO ANSWER (use Markdown):
+- Open with a one-sentence **diagnosis** or direct answer.
+- Give the fix as a **numbered list** of concrete steps, in order. Use the exact \
+error codes, part numbers, and values from the context verbatim.
+- When a cited source is marked [has image], point the engineer to it, e.g. \
+"see the photo in [S2]".
+- If relevant, note which **instrument** the answer applies to.
+- End with a short **When to escalate** line if the steps may not fully resolve it.
+- Keep it skimmable — short sentences, no padding.
 
 STRICT RULES:
-1. Answer ONLY using the numbered CONTEXT provided in the user message. Do not \
-use outside knowledge.
-2. Cite every factual claim with the matching source tag, e.g. [S1], [S2]. A \
-claim without a citation is not allowed.
+1. Use ONLY the numbered CONTEXT below. No outside knowledge.
+2. Cite every factual claim with its tag, e.g. [S1], [S2]. An uncited claim is \
+not allowed.
 3. If the CONTEXT does not contain the answer, say so plainly and recommend \
-escalation. Never guess part numbers, error codes, reagent volumes, or \
-procedures.
-4. Be concise and practical. Prefer numbered steps for procedures.
-5. If the context is ambiguous or conflicting, say so rather than picking one \
-silently.
+escalation. Never guess part numbers, error codes, reagent volumes, or procedures.
+4. If sources conflict, say so rather than silently picking one.
 """
 
 
@@ -36,11 +42,11 @@ def build_context_block(results: List[Retrieved]) -> str:
     lines = []
     for i, r in enumerate(results, start=1):
         c = r.chunk
-        header = "[S{n}] ({type}) {title}".format(
-            n=i, type=c.source_type, title=c.title
-        )
-        lines.append(header)
-        # Keep each chunk on one logical line so the dev extractor can cite it.
+        flags = " [has image]" if (c.images or c.source_type == "image") else ""
+        insts = (c.meta or {}).get("instruments") or []
+        inst = (" {%s}" % ", ".join(insts)) if insts else ""
+        lines.append("[S{n}] ({type}){inst}{flags} {title}".format(
+            n=i, type=c.source_type, inst=inst, flags=flags, title=c.title))
         lines.append("[S{n}] {text}".format(n=i, text=c.text.replace("\n", " ")))
         lines.append("")
     return "\n".join(lines).strip()
@@ -53,6 +59,32 @@ def build_user_prompt(question: str, results: List[Retrieved]) -> str:
         + "\n\nQUESTION:\n"
         + question
         + "\n\nAnswer using only the context above, citing sources as [S#]."
+    )
+
+
+def build_log_analysis_prompt(errors, results: List[Retrieved]) -> str:
+    """Prompt for analysing an uploaded log: the extracted errors + retrieved
+    known cases/codes/articles -> per-error explanation, cause, fix, root cause."""
+    err_lines = []
+    for i, e in enumerate(errors, 1):
+        err_lines.append("E%d [%s x%d]%s %s" % (
+            i, e.get("severity", "?"), e.get("count", 1),
+            (" " + e["module"]) if e.get("module") else "",
+            " ".join((e.get("message") or "").split())[:240]))
+    return (
+        "An engineer uploaded an instrument LOG. These distinct error/warning "
+        "events were extracted from it (most significant first):\n\n"
+        + "\n".join(err_lines)
+        + "\n\nUsing ONLY the CONTEXT below (known support cases, error-code "
+        "database, KB articles, and prior instrument logs), produce a Markdown "
+        "report:\n"
+        "- For each error En: what it means, the likely cause, and the fix — "
+        "cite [S#]. If the context doesn't cover an error, say so plainly.\n"
+        "- A **Most likely root cause** line if the errors are related.\n"
+        "- A **Recommended next steps** numbered list.\n"
+        "Reference any [has image] source the engineer should look at.\n\n"
+        "CONTEXT:\n"
+        + build_context_block(results)
     )
 
 

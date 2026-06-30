@@ -84,6 +84,8 @@ def _cmd_rdkm(args):
         lang=args.lang,
         skip_existing=not args.refresh,
         delay=args.delay,
+        workers=args.workers,
+        skip_media=args.skip_media,
     )
     print("RDKM:", results)
 
@@ -119,7 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="product id (repeatable), e.g. --product 11064")
     rd.add_argument("--section", action="append", required=True,
                     help="section (repeatable): components, backgrounds, procedures, "
-                         "content-groups, parts")
+                         "content-groups, parts, documents, troubleshooting, error-codes")
     rd.add_argument("--limit", type=int, default=None,
                     help="max articles per section (omit for all)")
     rd.add_argument("--lang", default="en")
@@ -129,6 +131,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="re-fetch articles even if already collected (default: skip existing)")
     rd.add_argument("--delay", type=float, default=0.3,
                     help="seconds between requests (default 0.3)")
+    rd.add_argument("--workers", type=int, default=1,
+                    help="concurrent fetch workers (default 1; e.g. 6 for the "
+                         "96k error-codes grind)")
+    rd.add_argument("--skip-media", action="store_true",
+                    help="don't download article images/blobs (text-only; for "
+                         "the error-codes grind)")
     rd.add_argument("--token", default=None,
                     help="Bearer token (else read RDKM_TOKEN env var)")
     rd.set_defaults(func=_cmd_rdkm)

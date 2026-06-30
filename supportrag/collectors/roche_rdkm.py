@@ -35,16 +35,22 @@ API_BASE = "https://onekm-web-api-prd.azurewebsites.net/api/v1"
 SITE_BASE = "https://rdkm.roche.com"
 
 # section -> search `type` string + article API path + handling kind.
-# Confirmed live: components. error-codes & troubleshooting are served by a
-# DIFFERENT API (the search `type` filter returns 0), so they're omitted until
-# we capture that endpoint. documents are file attachments (PDF), not HTML.
+# All sections use the same POST /search (different `type`) + GET <path>/<id>.
+#   * kind="article"  -> data.name + data.description (single HTML body)
+#   * kind="ica"       -> Issue/Cause/Action shape: data.problem + data.causes[]
+#                         (.solutions[]); served by GET /ica/articles/<id>.
+#                         troubleshooting (type ICA) AND error-codes (type
+#                         ErrorCodeDatabase) both use it.
+#   * kind="document"  -> file attachment (PDF), not HTML.
 SECTION_MAP = {
-    "components":     {"type": "Component",    "path": "components",     "kind": "article"},
-    "backgrounds":    {"type": "Background",   "path": "backgrounds",    "kind": "article"},
-    "procedures":     {"type": "Procedure",    "path": "procedures",     "kind": "article"},
-    "content-groups": {"type": "ContentGroup", "path": "content-group", "kind": "article"},
-    "parts":          {"type": "Part",         "path": "parts",          "kind": "article"},
-    "documents":      {"type": "Document",     "path": "documents",      "kind": "document"},
+    "components":      {"type": "Component",         "path": "components",     "kind": "article"},
+    "backgrounds":     {"type": "Background",        "path": "backgrounds",    "kind": "article"},
+    "procedures":      {"type": "Procedure",         "path": "procedures",     "kind": "article"},
+    "content-groups":  {"type": "ContentGroup",      "path": "content-group", "kind": "article"},
+    "parts":           {"type": "Part",              "path": "parts",          "kind": "article"},
+    "documents":       {"type": "Document",          "path": "documents",      "kind": "document"},
+    "troubleshooting": {"type": "ICA",               "path": "ica/articles",   "kind": "ica"},
+    "error-codes":     {"type": "ErrorCodeDatabase", "path": "ica/articles",   "kind": "ica"},
 }
 
 # Matches an article link: /explore/products/<pid>/<section>/<id>[/overview]
@@ -501,41 +507,91 @@ def collect_documents(client: RDKMClient, product_id: int, out_dir: str,
 
 def enumerate_section(client: RDKMClient, product_id: int, section: str,
                       limit: Optional[int] = None, page: int = 50,
-                      delay: float = 0.2) -> List[Dict]:
-    """Page through search to list every item id+title in a section."""
+                      delay: float = 0.2, cache_path: Optional[str] = None
+                      ) -> List[Dict]:
+    """Page through search to list every item id+title in a section.
+
+    With ``cache_path`` the listing is persisted to a JSONL file incrementally
+    (one item per line, flushed per page) and resumed on the next run. This
+    matters for huge sections (error-codes = 96k items ≈ 1,900 requests): without
+    it, every token window re-enumerates for ~19 min before writing a single
+    file. On 401 mid-enumeration the partial list is already on disk, so the next
+    token resumes enumeration where it stopped instead of restarting."""
     spec = SECTION_MAP[section]
     items: List[Dict] = []
-    skip = 0
-    while True:
-        res = client.search(product_id, spec["type"], skip, page)
-        batch = res.get("items", [])
-        if not batch:
-            break
-        for it in batch:
-            items.append({"id": it.get("id"), "title": it.get("title", ""),
-                          "type": it.get("type")})
-            if limit and len(items) >= limit:
-                return items
-        skip += len(batch)
-        total = res.get("count", {}).get(_count_key(section), 0)
-        if skip >= total or len(batch) < page:
-            break
-        time.sleep(delay)
+
+    if cache_path and os.path.exists(cache_path):
+        with open(cache_path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    try:
+                        items.append(json.loads(line))
+                    except ValueError:
+                        pass
+        if items:
+            print("    %s: resumed enumeration from cache (%d items)"
+                  % (section, len(items)))
+        if limit and len(items) >= limit:
+            return items[:limit]
+
+    skip = len(items)
+    cache_f = open(cache_path, "a", encoding="utf-8") if cache_path else None
+    try:
+        while True:
+            res = client.search(product_id, spec["type"], skip, page)
+            batch = res.get("items", [])
+            if not batch:
+                break
+            for it in batch:
+                rec = {"id": it.get("id"), "title": it.get("title", ""),
+                       "type": it.get("type"),
+                       # kept for the ICA stub fallback (when the body 404s):
+                       "desc": it.get("description") or "",
+                       "error_code": it.get("errorDatabaseUiCode") or ""}
+                items.append(rec)
+                if cache_f:
+                    cache_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                if limit and len(items) >= limit:
+                    if cache_f:
+                        cache_f.flush()
+                    return items
+            if cache_f:
+                cache_f.flush()
+            skip += len(batch)
+            total = res.get("count", {}).get(_count_key(section), 0)
+            if total and skip % 1000 < page:  # progress ~every 1000 items
+                print("    %s: enumerated %d/%d ..." % (section, skip, total))
+            if skip >= total or len(batch) < page:
+                break
+            time.sleep(delay)
+    finally:
+        if cache_f:
+            cache_f.close()
+    if cache_path:
+        print("    %s: enumeration complete (%d items, cached)"
+              % (section, len(items)))
     return items
 
 
 def _count_key(section: str) -> str:
     # count map uses camelCase plural; our section keys are hyphenated/plural.
-    return {"content-groups": "contentGroups"}.get(section, section)
+    return {"content-groups": "contentGroups",
+            "error-codes": "errorCodes"}.get(section, section)
 
 
 def _download_media(url: str, images_dir: str, timeout: int = 90) -> Optional[str]:
     """Download a blob (image/video) to images_dir; return its filename."""
+    # Some legacy articles reference images by relative path (e.g.
+    # 'data\\files\\foo.gif') with no scheme -> not downloadable; skip cleanly.
+    if not str(url).lower().startswith(("http://", "https://")):
+        print("    [media-skip] non-http ref:", str(url)[:60])
+        return None
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "supportrag/0.1"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = resp.read()
-    except (urllib.error.URLError, urllib.error.HTTPError, OSError) as e:
+    except (urllib.error.URLError, urllib.error.HTTPError, OSError, ValueError) as e:
         print("    [media-fail]", str(e)[:80])
         return None
     ext = os.path.splitext(urlsplit(url).path)[1] or ".bin"
@@ -574,10 +630,127 @@ def build_article_markdown(product_id: int, section: str, data: dict,
     return header + body, media
 
 
+def _append_html(parts: List[str], media: List[Dict], html: str) -> None:
+    """Convert an HTML fragment and append it, re-indexing its @@MEDIA<i>@@
+    placeholders so they stay globally unique across the whole article."""
+    if not (html or "").strip():
+        return
+    frag, frag_media = html_to_markdown(html)
+    base = len(media)
+    if frag_media:
+        frag = re.sub(r"@@MEDIA(\d+)@@",
+                      lambda m: "@@MEDIA%d@@" % (base + int(m.group(1))), frag)
+        media.extend(frag_media)
+    parts.append(frag)
+
+
+def _names(items) -> str:
+    return ", ".join(x.get("name", "") for x in (items or []) if x.get("name"))
+
+
+def build_ica_markdown(product_id: int, section: str, data: dict,
+                       fallback_title: str = ""):
+    """Render an Issue/Cause/Action article (troubleshooting + error-codes).
+
+    Shape: data.problem.description + data.causes[].description, each cause with
+    .solutions[] ({title, description, targetGroup, difficulty, requiredTime,
+    prerequisites, source}). error-code articles also carry
+    data.productDetails.errors[] (the actual error code + message)."""
+    title = data.get("title") or fallback_title or "RDKM article"
+    pd = data.get("productDetails") or {}
+    errors = pd.get("errors") or []
+    media: List[Dict] = []
+    parts: List[str] = []
+
+    # Error code(s) up front — the highest-value retrieval signal for that type.
+    if errors:
+        code_lines = "\n".join(
+            "- **{c}** {t}".format(c=e.get("errorCode", ""),
+                                   t=(e.get("title") or "").strip()).rstrip()
+            for e in errors)
+        parts.append("**Error code(s):**\n" + code_lines + "\n")
+
+    problem = (data.get("problem") or {}).get("description")
+    if problem:
+        parts.append("## Problem\n")
+        _append_html(parts, media, problem)
+
+    for ci, cause in enumerate(data.get("causes") or [], 1):
+        parts.append("\n## Cause {n}\n".format(n=ci))
+        _append_html(parts, media, cause.get("description"))
+        for si, sol in enumerate(cause.get("solutions") or [], 1):
+            parts.append("\n### Solution {n}: {t}\n".format(
+                n=si, t=sol.get("title") or ""))
+            bits = []
+            for key, label in (("targetGroup", "Target"), ("difficulty", "Difficulty"),
+                               ("requiredTime", "Time"), ("source", "Source")):
+                if sol.get(key):
+                    bits.append("**{l}:** {v}".format(l=label, v=sol[key]))
+            if bits:
+                parts.append(" · ".join(bits) + "\n")
+            if sol.get("prerequisites"):
+                parts.append("**Prerequisites:**\n")
+                _append_html(parts, media, sol.get("prerequisites"))
+            _append_html(parts, media, sol.get("description"))
+
+    # Compact structured-metadata footer (helps retrieval / grounding).
+    meta_lines = []
+    for label, items in (("Products", pd.get("products")),
+                         ("Components", pd.get("components")),
+                         ("Software versions", pd.get("softwareVersions"))):
+        names = _names(items)
+        if names:
+            meta_lines.append("- {l}: {n}".format(l=label, n=names))
+    if meta_lines:
+        parts.append("\n## Metadata\n" + "\n".join(meta_lines) + "\n")
+
+    body = "\n".join(parts)
+    # ICA article route has no /overview suffix (e.g. /troubleshooting/<id>).
+    source_url = "{site}/explore/products/{pid}/{sec}/{id}".format(
+        site=SITE_BASE, pid=product_id, sec=section, id=data.get("id"))
+    header = (
+        "<!-- source-url: {url} -->\n"
+        "<!-- rdkm: product={pid} section={sec} id={id} -->\n"
+        "# {title}\n\n"
+    ).format(url=source_url, pid=product_id, sec=section,
+             id=data.get("id"), title=title)
+    return header + body, media
+
+
+def build_ica_stub(product_id: int, section: str, item: dict) -> str:
+    """Minimal record for an ICA item whose detail body 404s (~15% of error
+    codes have no /ica/articles/<id> record). Preserves the most valuable bits
+    that the catalogue listing already carries: the error code + the message +
+    the teaser description, so an error-code lookup still resolves."""
+    title = item.get("title") or "RDKM article"
+    parts = []
+    if item.get("error_code"):
+        parts.append("**Error code:** {c}\n".format(c=item["error_code"]))
+    if item.get("desc"):
+        parts.append("## Problem\n\n" + item["desc"] + "\n")
+    parts.append("\n> Full Issue/Cause/Action body unavailable (no detail "
+                 "record); the summary above is from the catalogue listing.")
+    source_url = "{site}/explore/products/{pid}/{sec}/{id}".format(
+        site=SITE_BASE, pid=product_id, sec=section, id=item.get("id"))
+    header = (
+        "<!-- source-url: {url} -->\n"
+        "<!-- rdkm: product={pid} section={sec} id={id} stub=1 -->\n"
+        "# {title}\n\n"
+    ).format(url=source_url, pid=product_id, sec=section,
+             id=item.get("id"), title=title)
+    return header + "\n".join(parts)
+
+
 def _rewrite_media(markdown: str, media: List[Dict], images_dir: str,
-                   download_videos: bool, delay: float) -> str:
+                   download_videos: bool, delay: float,
+                   skip_media: bool = False) -> str:
     for i, m in enumerate(media):
         placeholder = "@@MEDIA{i}@@".format(i=i)
+        if skip_media:
+            # Text-only mode (the 96k error-code grind): don't fetch blobs.
+            repl = m["url"] if m["kind"] == "video" else "(image omitted)"
+            markdown = markdown.replace(placeholder, repl)
+            continue
         if m["kind"] == "video" and not download_videos:
             markdown = markdown.replace(placeholder, m["url"])  # keep link only
             continue
@@ -595,60 +768,182 @@ def _already_collected(kb_dir: str, section: str, article_id) -> bool:
     return bool(glob.glob(pattern))
 
 
+def _collected_ids(kb_dir: str, section: str) -> set:
+    """One scandir of kb -> set of article ids already collected for a section.
+
+    Files are '<section>-<id>-<slug>.md' and ids are dash-free, so the id is the
+    token between the section prefix and the first '-'. This replaces a per-item
+    glob in the resume pre-filter — O(items x dir_size) globbing (e.g. 96k ids x
+    13k files ≈ 1.2B ops, minutes of silent work each resume) becomes one
+    directory scan, so resuming a huge section is instant."""
+    prefix = section + "-"
+    ids = set()
+    try:
+        for name in os.listdir(kb_dir):
+            if name.startswith(prefix) and name.endswith(".md"):
+                ids.add(name[len(prefix):-3].split("-", 1)[0])
+    except OSError:
+        pass
+    return ids
+
+
+def _process_item(client: RDKMClient, product_id: int, section: str, spec: Dict,
+                  kb_dir: str, images_dir: str, it: Dict,
+                  download_videos: bool, skip_media: bool, delay: float):
+    """Fetch + build + write one ICA/article item. Returns
+    ("written"|"stubbed"|"fail", media_count). Raises RDKMAuthError on HTTP 401
+    (caller stops + resumes). Safe to run concurrently — no shared state."""
+    res = None
+    try:
+        res = client.get_article(spec["path"], it["id"])
+    except urllib.error.HTTPError as e:
+        # ~15% of error codes have no detail body -> 404. For ICA keep a stub.
+        # (RDKMAuthError on 401 is NOT an HTTPError -> propagates -> resume.)
+        if not (e.code == 404 and spec["kind"] == "ica"):
+            print("    [fetch-fail] id=%s %s" % (it["id"], str(e)[:80]))
+            return ("fail", 0)
+    except (urllib.error.URLError, OSError) as e:
+        print("    [fetch-fail] id=%s %s" % (it["id"], str(e)[:80]))
+        return ("fail", 0)
+
+    if res is None:  # ICA 404 -> stub
+        markdown, media = build_ica_stub(product_id, section, it), []
+        slug_src = it.get("title")
+        status = "stubbed"
+    else:
+        data = res.get("data") or res
+        builder = (build_ica_markdown if spec["kind"] == "ica"
+                   else build_article_markdown)
+        markdown, media = builder(
+            product_id, section, data, fallback_title=it.get("title", ""))
+        slug_src = data.get("name") or data.get("title")
+        status = "written"
+    markdown = _rewrite_media(markdown, media, images_dir, download_videos,
+                              delay, skip_media=skip_media)
+    slug = slugify(slug_src or it.get("title") or str(it["id"]))
+    fname = "{sec}-{id}-{slug}.md".format(sec=section, id=it["id"], slug=slug)
+    write_text(os.path.join(kb_dir, fname), markdown)
+    return (status, len(media))
+
+
 def collect_section(client: RDKMClient, product_id: int, section: str,
                     out_dir: str, limit: Optional[int] = None,
                     delay: float = 0.3, download_videos: bool = True,
-                    skip_existing: bool = True) -> Dict:
+                    skip_existing: bool = True, workers: int = 1,
+                    skip_media: bool = False) -> Dict:
     if section not in SECTION_MAP:
         raise ValueError("unknown section: " + section)
     spec = SECTION_MAP[section]
-    if spec["kind"] != "article":
-        print("  [skip] section '%s' is kind=%s (not yet supported here)"
+    if spec["kind"] not in ("article", "ica"):
+        print("  [skip] section '%s' is kind=%s (not handled here)"
               % (section, spec["kind"]))
         return {"section": section, "written": 0, "skipped_kind": spec["kind"]}
 
     ensure_dirs(out_dir)
     images_dir = os.path.join(out_dir, "images")
     kb_dir = os.path.join(out_dir, "kb")
+    manifest_dir = os.path.join(out_dir, "_manifests")
+    os.makedirs(manifest_dir, exist_ok=True)
+    # Persist the listing so a 96k section is enumerated once total (resumable
+    # across token windows) instead of re-paged on every run.
+    cache_path = os.path.join(manifest_dir,
+                              "enum-%s-%s.jsonl" % (product_id, section))
 
-    items = enumerate_section(client, product_id, section, limit=limit)
+    items = enumerate_section(client, product_id, section, limit=limit,
+                              cache_path=cache_path)
     total = len(items)
     print("  %s: enumerated %d item(s)" % (section, total))
-    written, skipped, media_total = 0, 0, 0
-    for i, it in enumerate(items, 1):
-        if skip_existing and _already_collected(kb_dir, section, it["id"]):
-            skipped += 1
-            continue
-        try:
-            res = client.get_article(spec["path"], it["id"])
-        except (urllib.error.URLError, OSError) as e:
-            print("    [fetch-fail] id=%s %s" % (it["id"], str(e)[:80]))
-            continue
-        data = res.get("data") or res
-        markdown, media = build_article_markdown(
-            product_id, section, data, fallback_title=it.get("title", ""))
-        markdown = _rewrite_media(markdown, media, images_dir,
-                                  download_videos, delay)
-        slug = slugify(data.get("name") or it.get("title") or str(it["id"]))
-        fname = "{sec}-{id}-{slug}.md".format(sec=section, id=it["id"], slug=slug)
-        write_text(os.path.join(kb_dir, fname), markdown)
-        written += 1
-        media_total += len(media)
-        if written % 10 == 0 or i == total:
-            print("    %s: %d/%d done (%d new, %d skipped, %d media)"
-                  % (section, i, total, written, skipped, media_total))
-        time.sleep(delay)
+    # Pre-filter already-collected so resume is O(1) per item and the worker
+    # pool only sees real work.
+    if skip_existing:
+        collected = _collected_ids(kb_dir, section)
+        todo = [it for it in items if str(it["id"]) not in collected]
+    else:
+        todo = list(items)
+    skipped = total - len(todo)
+    print("  %s: %d already collected, %d to fetch (workers=%d, skip_media=%s)"
+          % (section, skipped, len(todo), workers, skip_media))
+
+    written = stubbed = failed = media_total = 0
+
+    def _tally(result):
+        nonlocal written, stubbed, failed, media_total
+        if result is None:
+            return
+        st, nm = result
+        if st == "stubbed":
+            stubbed += 1
+            written += 1
+        elif st == "written":
+            written += 1
+        else:
+            failed += 1
+        media_total += nm
+
+    if workers and workers > 1 and todo:
+        import threading
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        stop = threading.Event()
+        auth_err: List[Exception] = []
+        lock = threading.Lock()
+        done = [0]
+
+        def _worker(it):
+            if stop.is_set():
+                return None
+            try:
+                r = _process_item(client, product_id, section, spec, kb_dir,
+                                  images_dir, it, download_videos, skip_media,
+                                  delay)
+            except RDKMAuthError as e:  # token died -> stop the whole pool
+                auth_err.append(e)
+                stop.set()
+                return None
+            except Exception as e:  # noqa: BLE001 - per-item resilience
+                print("    [item-error] id=%s %s" % (it.get("id"), str(e)[:80]))
+                return ("fail", 0)
+            if delay:
+                time.sleep(delay)
+            return r
+
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futs = [ex.submit(_worker, it) for it in todo]
+            for fut in as_completed(futs):
+                if stop.is_set():
+                    break
+                with lock:
+                    _tally(fut.result())
+                    done[0] += 1
+                    if done[0] % 50 == 0:
+                        print("    %s: %d/%d fetched (%d written, %d stub, "
+                              "%d fail, %d media)"
+                              % (section, done[0], len(todo), written, stubbed,
+                                 failed, media_total))
+        if auth_err:
+            raise auth_err[0]
+    else:
+        for i, it in enumerate(todo, 1):
+            _tally(_process_item(client, product_id, section, spec, kb_dir,
+                                images_dir, it, download_videos, skip_media,
+                                delay))
+            if i % 10 == 0 or i == len(todo):
+                print("    %s: %d/%d done (%d written, %d stub, %d media)"
+                      % (section, i, len(todo), written, stubbed, media_total))
+            time.sleep(delay)
 
     stats = {"product_id": product_id, "section": section, "total": total,
-             "written": written, "skipped_existing": skipped, "media": media_total}
-    write_manifest(out_dir, "rdkm_{pid}_{sec}".format(pid=product_id, sec=section), stats)
+             "written": written, "skipped_existing": skipped,
+             "media": media_total, "stubbed": stubbed, "failed": failed}
+    write_manifest(out_dir, "rdkm_{pid}_{sec}".format(pid=product_id, sec=section),
+                   stats)
     return stats
 
 
 def collect(token: str, product_ids: List[int], sections: List[str],
             out_dir: str, limit: Optional[int] = None,
             download_videos: bool = True, lang: str = "en",
-            skip_existing: bool = True, delay: float = 0.3) -> List[Dict]:
+            skip_existing: bool = True, delay: float = 0.3,
+            workers: int = 1, skip_media: bool = False) -> List[Dict]:
     client = RDKMClient(token, lang=lang)
     results = []
     for pid in product_ids:
@@ -662,7 +957,8 @@ def collect(token: str, product_ids: List[int], sections: List[str],
                 else:
                     results.append(collect_section(
                         client, pid, section, out_dir, limit=limit, delay=delay,
-                        download_videos=download_videos, skip_existing=skip_existing))
+                        download_videos=download_videos, skip_existing=skip_existing,
+                        workers=workers, skip_media=skip_media))
             except RDKMAuthError:
                 print("\n*** TOKEN EXPIRED (HTTP 401). Stopping. ***\n"
                       "Grab a fresh Bearer token and re-run the SAME command — "

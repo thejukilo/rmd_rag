@@ -62,10 +62,29 @@ class OllamaEmbeddings:
     def __init__(self, cfg: Config):
         self.url = cfg.ollama_url.rstrip("/") + "/api/embed"
         self.model = cfg.embed_model
+        self._dim = 1024  # bge-m3; refined after first success
 
     def embed_texts(self, texts: List[str]) -> List[List[float]]:
-        out = _ollama_post(self.url, {"model": self.model, "input": texts})
-        return out["embeddings"]
+        if not texts:
+            return []
+        # Ollama 400s on empty/whitespace input -> substitute a placeholder so
+        # the chunk still gets a (near-meaningless) vector and alignment holds.
+        clean = [t if t and t.strip() else " " for t in texts]
+        try:
+            out = _ollama_post(self.url, {"model": self.model, "input": clean})
+            embs = out["embeddings"]
+            if len(embs) == len(clean):
+                self._dim = len(embs[0]) if embs and embs[0] else self._dim
+                return embs
+        except Exception:  # noqa: BLE001 - fall through to split/skip
+            pass
+        # Recursive bisection: a too-large batch or one poison input self-heals.
+        if len(clean) == 1:
+            print("  [embed-skip] un-embeddable chunk (%d chars) -> zero vector"
+                  % len(clean[0]))
+            return [[0.0] * self._dim]
+        mid = len(clean) // 2
+        return self.embed_texts(texts[:mid]) + self.embed_texts(texts[mid:])
 
 
 class FakeEmbeddings:
